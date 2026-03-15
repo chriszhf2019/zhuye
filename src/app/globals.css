@@ -1,0 +1,56 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 248 250 252;
+    --foreground: 15 23 42;
+    --card: 255 255 255;
+    --card-foreground: 15 23 42;
+    --border: 226 232 240;
+    --border-hover: 203 213 225;
+    --primary: 59 130 246;
+    --primary-foreground: 255 255 255;
+    --secondary: 241 245 249;
+    --secondary-foreground: 15 23 42;
+    --muted: 100 116 139;
+  }
+
+  .dark {
+    --background: 5 5 5;
+    --foreground: 248 250 252;
+    --card: 18 18 18;
+    --card-foreground: 248 250 252;
+    --border: 26 26 26;
+    --border-hover: 39 39 42;
+    --primary: 59 130 246;
+    --primary-foreground: 255 255 255;
+    --secondary: 24 24 27;
+    --secondary-foreground: 248 250 252;
+    --muted: 148 163 184;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+}
+
+@layer utilities {
+  .text-gradient {
+    @apply bg-gradient-to-r from-foreground via-foreground/90 to-foreground/70 bg-clip-text text-transparent;
+  }
+  
+  .card-hover {
+    @apply hover:border-primary/40 hover:bg-card/80 transition-all duration-200;
+  }
+  
+  .section-title {
+    @apply text-2xl sm:text-3xl font-bold;
+  }
+}
