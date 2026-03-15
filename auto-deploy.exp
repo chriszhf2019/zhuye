@@ -1,0 +1,210 @@
+#!/usr/bin/expect
+
+# 自动部署脚本 - 使用expect自动输入SSH密码
+set timeout 300
+
+# 读取参数
+set CVM_IP [lindex $argv 0]
+set SSH_PASSWORD [lindex $argv 1]
+set PROJECT_DIR [lindex $argv 2]
+
+if {$argc < 3} {
+    puts "用法: $0 <CVM_IP> <SSH_PASSWORD> <PROJECT_DIR>"
+    exit 1
+}
+
+puts "========================================="
+puts "VeloLabs Website 自动部署"
+puts "========================================="
+puts "目标服务器: root@$CVM_IP"
+puts "项目目录: $PROJECT_DIR"
+puts ""
+
+# 步骤1: 本地构建
+puts "步骤1: 本地构建项目..."
+exec sh -c "cd $PROJECT_DIR && npm run build > /dev/null 2>&1"
+puts "✓ 构建完成"
+
+# 步骤2: 创建部署包
+puts "步骤2: 创建部署包..."
+set TEMP_DIR "/tmp/velolabs-deploy-[pid]"
+exec sh -c "mkdir -p $TEMP_DIR && cd $PROJECT_DIR && cp -r .next $TEMP_DIR/ && cp -r public $TEMP_DIR/ 2>/dev/null || true && cp package.json $TEMP_DIR/ && cp package-lock.json $TEMP_DIR/ && rm -rf $TEMP_DIR/.next/cache && find $TEMP_DIR/.next -name '*.nft.json' -delete"
+puts "✓ 部署包创建完成"
+
+# 步骤3: 打包
+puts "步骤3: 打包文件..."
+exec sh -c "cd $TEMP_DIR && tar -czf /tmp/velolabs-deploy.tar.gz ."
+puts "✓ 打包完成"
+
+# 步骤4: 上传到服务器
+puts "步骤4: 上传文件到服务器..."
+spawn scp -P 22 -o StrictHostKeyChecking=no /tmp/velolabs-deploy.tar.gz root@$CVM_IP:/tmp/
+expect {
+    "password:" {
+        send "$SSH_PASSWORD\r"
+        exp_continue
+    }
+    "100%" {
+        puts "✓ 文件上传完成"
+    }
+    timeout {
+        puts "上传超时"
+        exit 1
+    }
+}
+
+# 步骤5: 初始化服务器环境
+puts "步骤5: 初始化服务器环境..."
+spawn ssh -o StrictHostKeyChecking=no root@$CVM_IP
+expect {
+    "password:" {
+        send "$SSH_PASSWORD\r"
+    }
+    timeout {
+        puts "SSH连接超时"
+        exit 1
+    }
+}
+
+expect "@"
+send "apt-get update -y\r"
+expect "@"
+
+send "DEBIAN_FRONTEND=noninteractive apt-get install -y nodejs npm nginx\r"
+expect "@"
+
+send "npm install -g pm2 --silent\r"
+expect "@"
+
+send "mkdir -p /var/www/velolabs-website\r"
+expect "@"
+
+send "mkdir -p /var/log/velolabs\r"
+expect "@"
+
+puts "✓ 服务器环境初始化完成"
+
+# 步骤6: 创建PM2配置
+puts "步骤6: 创建配置文件..."
+send "cat > /var/www/velolabs-website/ecosystem.config.js << 'EOF'\r"
+send "module.exports = {\r"
+send "  apps: [{\r"
+send "    name: 'velolabs-website',\r"
+send "    script: 'npm',\r"
+send "    args: 'start',\r"
+send "    cwd: '/var/www/velolabs-website',\r"
+send "    instances: 1,\r"
+send "    autorestart: true,\r"
+send "    watch: false,\r"
+send "    max_memory_restart: '1G',\r"
+send "    env: {\r"
+send "      NODE_ENV: 'production',\r"
+send "      PORT: 3000\r"
+send "    },\r"
+send "    error_file: '/var/log/velolabs/err.log',\r"
+send "    out_file: '/var/log/velolabs/out.log',\r"
+send "    log_date_format: 'YYYY-MM-DD HH:mm:ss Z'\r"
+send "  }]\r"
+send "};\r"
+send "EOF\r"
+expect "@"
+
+# 步骤7: 创建Nginx配置
+puts "步骤7: 创建Nginx配置..."
+send "cat > /etc/nginx/sites-available/velolabs << 'EOF'\r"
+send "server {\r"
+send "    listen 80;\r"
+send "    server_name _;\r"
+send "    access_log /var/log/nginx/velolabs-access.log;\r"
+send "    error_log /var/log/nginx/velolabs-error.log;\r"
+send "    client_max_body_size 10M;\r"
+send "    gzip on;\r"
+send "    gzip_vary on;\r"
+send "    gzip_proxied any;\r"
+send "    gzip_comp_level 6;\r"
+send "    gzip_types text/plain text/css text/xml text/javascript application/json application/javascript application/xml+rss;\r"
+send "    location / {\r"
+send "        proxy_pass http://localhost:3000;\r"
+send "        proxy_http_version 1.1;\r"
+send "        proxy_set_header Upgrade \$http_upgrade;\r"
+send "        proxy_set_header Connection 'upgrade';\r"
+send "        proxy_set_header Host \$host;\r"
+send "        proxy_set_header X-Real-IP \$remote_addr;\r"
+send "        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;\r"
+send "        proxy_set_header X-Forwarded-Proto \$scheme;\r"
+send "        proxy_cache_bypass \$http_upgrade;\r"
+send "    }\r"
+send "    location /_next/static {\r"
+send "        proxy_pass http://localhost:3000;\r"
+send "        add_header Cache-Control \"public, immutable, max-age=31536000\";\r"
+send "    }\r"
+send "    location /_next/image {\r"
+send "        proxy_pass http://localhost:3000;\r"
+send "        add_header Cache-Control \"public, max-age=31536000, immutable\";\r"
+send "    }\r"
+send "}\r"
+send "EOF\r"
+expect "@"
+
+# 启用Nginx配置
+send "ln -sf /etc/nginx/sites-available/velolabs /etc/nginx/sites-enabled/\r"
+expect "@"
+send "rm -f /etc/nginx/sites-enabled/default\r"
+expect "@"
+send "nginx -t && systemctl restart nginx\r"
+expect "@"
+puts "✓ Nginx配置完成"
+
+# 步骤8: 解压文件
+puts "步骤8: 解压应用文件..."
+send "cd /var/www/velolabs-website\r"
+expect "@"
+send "tar -xzf /tmp/velolabs-deploy.tar.gz\r"
+expect "@"
+send "rm /tmp/velolabs-deploy.tar.gz\r"
+expect "@"
+puts "✓ 文件解压完成"
+
+# 步骤9: 安装依赖
+puts "步骤9: 安装生产依赖..."
+send "npm ci --production --silent\r"
+expect "@"
+puts "✓ 依赖安装完成"
+
+# 步骤10: 启动应用
+puts "步骤10: 启动应用..."
+send "pm2 stop velolabs-website 2>/dev/null || true\r"
+expect "@"
+send "pm2 delete velolabs-website 2>/dev/null || true\r"
+expect "@"
+send "pm2 start /var/www/velolabs-website/ecosystem.config.js\r"
+expect "@"
+send "pm2 save\r"
+expect "@"
+puts "✓ 应用启动完成"
+
+# 步骤11: 验证部署
+puts "步骤11: 验证部署..."
+send "sleep 3\r"
+expect "@"
+send "curl -I http://localhost/\r"
+expect "@"
+
+# 退出SSH
+send "exit\r"
+
+# 清理本地文件
+exec sh -c "rm -rf $TEMP_DIR /tmp/velolabs-deploy.tar.gz"
+
+puts ""
+puts "========================================="
+puts "部署完成！"
+puts "========================================="
+puts ""
+puts "访问地址: http://$CVM_IP"
+puts ""
+puts "常用命令:"
+puts "  ssh root@$CVM_IP 'pm2 status'"
+puts "  ssh root@$CVM_IP 'pm2 logs velolabs-website'"
+puts "  ssh root@$CVM_IP 'tail -f /var/log/nginx/velolabs-error.log'"
+puts ""

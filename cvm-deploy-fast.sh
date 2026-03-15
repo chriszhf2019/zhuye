@@ -33,7 +33,7 @@ echo ""
 
 # 测试连接
 echo -e "${YELLOW}测试服务器连接...${NC}"
-ssh -p $SERVER_PORT -o ConnectTimeout=10 $SERVER_USER@$CVM_IP "echo '连接成功'" || {
+ssh -p $SERVER_PORT -o ConnectTimeout=10 -o StrictHostKeyChecking=no $SERVER_USER@$CVM_IP "echo '连接成功'" || {
     echo -e "${RED}无法连接到服务器，请检查：${NC}"
     echo "1. CVM IP 地址是否正确"
     echo "2. SSH 端口是否开放"
